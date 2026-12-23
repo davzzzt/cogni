@@ -8,7 +8,13 @@ const germanVoice = () => {
   return de.find(v => /premium|enhanced|siri/i.test(v.name)) || de.find(v => /anna|petra|google/i.test(v.name)) || de[0];
 };
 
-export const hush = () => { try { synth?.cancel(); } catch { /* egal */ } };
+// cancel() greift auf iOS in die Audio-Sitzung ein, daher nur wenn wirklich gesprochen wird.
+export const hush = () => { try { if (synth?.speaking || synth?.pending) synth.cancel(); } catch { /* egal */ } };
+/** Wartet, bis die Ansage wirklich verstummt ist. */
+export async function silent() {
+  for (let i = 0; i < 15 && synth?.speaking; i++) await new Promise(r => setTimeout(r, 100));
+  hush();
+}
 
 /** Spricht und wartet, bis fertig gesprochen ist. Hängt nie, auch ohne Stimme. */
 export function say(text, always = false) {

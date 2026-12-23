@@ -10,7 +10,12 @@ export function unlock() {
 }
 
 /** Ton-Ausgabe ruhen lassen: auf iOS blockiert sie sonst das Mikrofon. */
-export const rest = () => { ctx?.suspend().catch(() => {}); };
+export const rest = () => Promise.race([
+  Promise.resolve(ctx?.suspend()).catch(() => {}),
+  new Promise(r => setTimeout(r, 500)),
+]);
+/** Nur beim allerersten Tipp freischalten; später würde es das Mikrofon stören. */
+export const unlockOnce = () => { if (!ctx) unlock(); };
 
 function tone(freq, at, len, { type = 'sine', gain = 0.25, to } = {}) {
   const t = ctx.currentTime + at, o = ctx.createOscillator(), g = ctx.createGain();

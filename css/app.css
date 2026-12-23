@@ -134,3 +134,4 @@ legend { float: left; padding: 0 } .danger { color: var(--red) }
 /* Tastatur offen: alles kompakt über die Tastatur */
 .play.kb { bottom: auto; gap: 8px; padding-bottom: 10px } .kb .stage { gap: 10px } .kb .card { width: min(40vw, 18dvh) } .kb .say { min-height: 0 } .kb .say h1 { font-size: 22px; margin: 0 } .kb .say p { font-size: 14px } .kb footer { min-height: 0; gap: 8px } .kb .wide, .kb .field { min-height: 46px }
 .play:has([data-act=keyboard]) .card { width: min(50vw, 24dvh) } .play:has([data-act=keyboard]) .say h1 { font-size: 26px }
+summary { cursor: pointer } pre { margin: 0; padding: 4px 16px 16px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text }

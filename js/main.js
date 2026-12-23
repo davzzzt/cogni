@@ -2,7 +2,7 @@ import { BRANDS, PACKS, byId } from './kinder/automarken/brands.js';
 import { pick, newRound, KNOWN_AT } from './kinder/automarken/round.js';
 import { startGame } from './kinder/automarken/play.js';
 import { settings, stats, saveSettings, resetStats, loadRound } from './core/store.js';
-import { canListen } from './core/listen.js';
+import { canListen, log } from './core/listen.js';
 import { play as sound, unlock } from './core/sound.js';
 import { say, unlockVoice, hush } from './core/voice.js';
 import { icon, logo } from './core/ui.js';
@@ -65,6 +65,7 @@ const views = {
       <div class="list">${seg('size', 'Logos pro Runde', [[5, '5'], [8, '8'], [12, '12']])}
         ${toggle('sounds', 'Töne')}${toggle('voice', 'Stimme')}</div>
       <div class="list"><button class="row danger" data-act="reset">Lernstand zurücksetzen</button></div>
+      ${log.length ? `<details class="list"><summary class="row">Mikrofon-Protokoll</summary><pre></pre></details>` : ''}
       <p class="note">Der Lernstand liegt nur auf diesem Gerät. Alle Logos sind Marken ihrer jeweiligen Inhaber.</p>
       <dialog class="alert" aria-labelledby="rt"><h2 id="rt">Lernstand zurücksetzen?</h2><p>Alle gemerkten Marken beginnen wieder von vorn.</p>
         <div class="pair"><button data-act="cancel">Abbrechen</button><button class="danger" data-act="reset-yes">Zurücksetzen</button></div></dialog>`);
@@ -76,6 +77,8 @@ function show(id = tab) {
   tab = id;
   document.body.className = '';
   app.innerHTML = views[id]();
+  const pre = app.querySelector('pre');
+  if (pre) pre.textContent = log.join('\n');
   scrollTo(0, 0);
 }
 

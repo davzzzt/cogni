@@ -2,9 +2,9 @@ import { byId } from './brands.js';
 import { judge } from './match.js';
 import { answer, solved } from './round.js';
 import { settings, stats, saveStats, saveRound, saveSettings } from '../../core/store.js';
-import { listen, canListen } from '../../core/listen.js';
-import { play as sound, unlock, rest } from '../../core/sound.js';
-import { say, hush } from '../../core/voice.js';
+import { listen, canListen, claimMic } from '../../core/listen.js';
+import { play as sound, unlock, unlockOnce, rest } from '../../core/sound.js';
+import { say, hush, silent } from '../../core/voice.js';
 import { icon, logo, wait } from '../../core/ui.js';
 
 const PRAISE = ['Richtig!', 'Super!', 'Genau!', 'Toll!', 'Stimmt!'];
@@ -113,25 +113,46 @@ export function startGame(root, round, { onExit, onDone, autoStart }) {
     }
   }
 
-  async function hear(tapped = false, retries = 1) {
+  const TRIES = 5;
+  const FATAL = ['not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported'];
+
+  async function hear(tapped = false) {
     quiet();
     const t = ++turn;
-    rest();
     controls('mic');
     state('listening');
     text('Welche Marke ist das?', 'Einen Moment …');
-    ear = listen({
-      isRight: texts => judge(texts, brand.id).result === 'right',
-      onStart: () => { if (t === turn) sub.textContent = 'Ich höre zu …'; },
-      onText: heard => { worked = true; if (t === turn) sub.textContent = `„${heard}“`; },
-    });
-    const { texts = [], error } = await ear.done;
-    if (t !== turn) return;
-    ear = null;
-    if (error) return micFailed(error, tapped);
+    // iOS gibt das Mikrofon erst frei, wenn Ton und Ansage ganz beendet sind.
+    // Nach einem Tipp muss der Start dagegen sofort erfolgen.
+    const resting = rest();
+    if (!tapped) {
+      await Promise.all([resting, silent()]);
+      await wait(350);
+      if (t !== turn) return;
+    }
+    let texts = [];
+    for (let i = 0; i < TRIES; i++) {
+      if (i) {
+        if (i > 1) claimMic();
+        await wait(300);
+        if (t !== turn) return;
+      }
+      ear = listen({
+        isRight: heard => judge(heard, brand.id).result === 'right',
+        onStart: () => { if (t === turn) sub.textContent = 'Ich höre zu …'; },
+        onText: heard => { worked = true; if (t === turn) sub.textContent = `„${heard}“`; },
+        patience: worked || i ? 5000 : 9000,
+        startWait: worked ? 2500 : 25000, // beim ersten Mal ist evtl. die Mikrofon-Abfrage offen
+      });
+      const r = await ear.done;
+      if (t !== turn) return;
+      ear = null;
+      if (r.error && (FATAL.includes(r.error) || !worked)) return micFailed(r.error, tapped && !i);
+      texts = r.texts ?? [];
+      if (texts.length) break;
+    }
     const v = judge(texts, brand.id);
     if (v.result === 'silence') {
-      if (retries > 0) return hear(false, retries - 1);
       state('idle');
       text('Ich habe nichts gehört', 'Tippe auf das Mikrofon und sag es laut.');
       return controls('silent');
@@ -216,7 +237,7 @@ export function startGame(root, round, { onExit, onDone, autoStart }) {
   };
   view.addEventListener('click', e => {
     const a = e.target.closest('[data-act]')?.dataset.act;
-    if (a) { unlock(); acts[a](); }
+    if (a) { (a === 'mic' || a === 'retry' ? unlockOnce : unlock)(); acts[a](); }
   });
   const hidden = () => { if (document.hidden && ear) { turn++; quiet(); ask(false); } };
   document.addEventListener('visibilitychange', hidden);
