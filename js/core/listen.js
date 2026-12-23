@@ -27,7 +27,12 @@ export function listen({ isRight, onText, onStart }) {
     rec.interimResults = true;
     rec.maxAlternatives = 5;
     let stopped = false;
-    rec.onstart = () => onStart?.();
+    rec.onstart = () => {
+      onStart?.();
+      // Erst ab hier zählt die Zeit: vorher ist evtl. noch die Mikrofon-Abfrage offen.
+      clearTimeout(limit);
+      limit = setTimeout(() => stop('stop'), 9000);
+    };
     rec.onresult = e => {
       if (over || stopped) return;
       const rows = [...e.results];
@@ -45,7 +50,7 @@ export function listen({ isRight, onText, onStart }) {
     };
     rec.onend = () => end({ texts });
     rec.start();
-    limit = setTimeout(() => stop('stop'), 9000);
+    limit ??= setTimeout(() => { try { rec.abort(); } catch { /* egal */ } end({ error: 'no-start' }); }, 25000);
   } catch (e) {
     end({ error: e.name });
   }

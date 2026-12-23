@@ -1,9 +1,9 @@
 import { byId } from './brands.js';
 import { judge } from './match.js';
 import { answer, solved } from './round.js';
-import { settings, stats, saveStats, saveRound } from '../../core/store.js';
+import { settings, stats, saveStats, saveRound, saveSettings } from '../../core/store.js';
 import { listen, canListen } from '../../core/listen.js';
-import { play as sound, unlock } from '../../core/sound.js';
+import { play as sound, unlock, rest } from '../../core/sound.js';
 import { say, hush } from '../../core/voice.js';
 import { icon, logo, wait } from '../../core/ui.js';
 
@@ -27,9 +27,9 @@ export function startGame(root, round, { onExit, onDone, autoStart }) {
   const $ = s => root.querySelector(s);
   const view = $('.play'), card = $('.card'), title = $('h1'), sub = $('.say p'), foot = $('footer');
   let turn = 0;          // jede neue Karte/Aktion macht ältere Abläufe ungültig
-  let ear = null, unclear = 0, micProblem = '', brand;
+  let ear = null, unclear = 0, worked = false, brand;
 
-  const micMode = () => settings.check === 'mic' && canListen && !micProblem;
+  const mode = () => (settings.check === 'mic' && !canListen ? 'keyboard' : settings.check);
   const state = s => { view.dataset.state = s; };
   const text = (a, b = '') => { title.textContent = a; sub.textContent = b; };
   const quiet = () => { ear?.cancel(); ear = null; hush(); };
@@ -47,11 +47,42 @@ export function startGame(root, round, { onExit, onDone, autoStart }) {
       mic: `<button class="mic" data-act="mic" aria-label="Antwort sprechen"><span></span>${icon.mic}</button>${unknownBtn}`,
       adult: `<button class="solid wide" data-act="reveal">Auflösen</button>${unknownBtn}`,
       verdict: `<div class="pair"><button class="solid no" data-act="wrong">${icon.cross}Falsch</button><button class="solid yes" data-act="right">${icon.check}Richtig</button></div>`,
-      denied: `<button class="solid wide" data-act="retry">Mikrofon nochmal versuchen</button><button class="glass wide" data-act="adult">Ohne Mikrofon spielen</button>`,
+      silent: `<button class="mic" data-act="mic" aria-label="Antwort sprechen"><span></span>${icon.mic}</button><div class="pair"><button class="glass wide" data-act="help">Mikro geht nicht</button><button class="glass wide" data-act="unknown">Weiß ich nicht</button></div>`,
+      keyboard: `<input class="field" type="text" lang="de" enterkeyhint="done" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Antwort" placeholder="Hier tippen, dann Tastatur-Mikrofon">${unknownBtn}`,
+      denied: `<button class="solid wide" data-act="keyboard">Tastatur-Mikrofon benutzen</button><div class="pair"><button class="glass wide" data-act="retry">Nochmal</button><button class="glass wide" data-act="adult">Erwachsener prüft</button></div>`,
       wrong: '<button class="glass wide" data-act="override">War doch richtig</button>',
       none: '',
     }[kind];
   }
+
+  // Diktat über die iPhone-Tastatur: braucht keine Mikrofon-Freigabe der Seite.
+  let typing;
+  foot.addEventListener('input', e => {
+    clearTimeout(typing);
+    if (view.dataset.state !== 'idle') return;
+    const said = e.target.value, t = turn;
+    if (judge([said], brand.id).result === 'right') return typed(said);
+    typing = setTimeout(() => { if (t === turn) typed(said); }, 2000);
+  });
+  foot.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.value) { clearTimeout(typing); typed(e.target.value); } });
+  function typed(said) {
+    const v = judge([said], brand.id);
+    if (v.result === 'silence' || view.dataset.state !== 'idle') return;
+    if (v.result === 'unclear' && ++unclear < 2) {
+      foot.querySelector('.field').value = '';
+      return text('Sag es nochmal', `Verstanden habe ich „${said.trim()}“.`);
+    }
+    resolve(v.result === 'unclear' ? 'wrong' : v.result, v.heardId ? byId[v.heardId].name : said.trim());
+  }
+  const vv = window.visualViewport;
+  const fit = () => {
+    const open = vv && innerHeight - vv.height > 120;
+    view.classList.toggle('kb', !!open);
+    view.style.height = open ? `${vv.height}px` : '';
+    view.style.top = open ? `${vv.offsetTop}px` : '';
+  };
+  vv?.addEventListener('resize', fit);
+  vv?.addEventListener('scroll', fit);
 
   function next(listenNow) {
     turn++;
@@ -69,33 +100,41 @@ export function startGame(root, round, { onExit, onDone, autoStart }) {
 
   function ask(listenNow) {
     state('idle');
-    if (micMode()) {
+    if (mode() === 'mic') {
       text('Welche Marke ist das?', 'Tippe auf das Mikrofon und sag es laut.');
       controls('mic');
-      if (listenNow) hear();
+      if (listenNow) hear(!worked);
+    } else if (mode() === 'keyboard') {
+      text('Welche Marke ist das?', 'Tippe ins Feld, dann auf das Mikrofon der Tastatur.');
+      controls('keyboard');
     } else {
       text('Welche Marke ist das?', 'Sag es laut. Ein Erwachsener prüft mit.');
       controls('adult');
     }
   }
 
-  async function hear(retries = 1) {
+  async function hear(tapped = false, retries = 1) {
     quiet();
     const t = ++turn;
+    rest();
+    controls('mic');
     state('listening');
-    text('Welche Marke ist das?', 'Ich höre zu …');
+    text('Welche Marke ist das?', 'Einen Moment …');
     ear = listen({
       isRight: texts => judge(texts, brand.id).result === 'right',
-      onText: heard => { if (t === turn) sub.textContent = `„${heard}“`; },
+      onStart: () => { if (t === turn) sub.textContent = 'Ich höre zu …'; },
+      onText: heard => { worked = true; if (t === turn) sub.textContent = `„${heard}“`; },
     });
     const { texts = [], error } = await ear.done;
     if (t !== turn) return;
     ear = null;
-    if (error) return micFailed(error);
+    if (error) return micFailed(error, tapped);
     const v = judge(texts, brand.id);
     if (v.result === 'silence') {
-      if (retries > 0) return hear(retries - 1);
-      return ask(false);
+      if (retries > 0) return hear(false, retries - 1);
+      state('idle');
+      text('Ich habe nichts gehört', 'Tippe auf das Mikrofon und sag es laut.');
+      return controls('silent');
     }
     if (v.result === 'unclear' && ++unclear < 2) {
       // Keine Marke erkannt: Kinder werden oft missverstanden, also erst nachfragen.
@@ -108,16 +147,17 @@ export function startGame(root, round, { onExit, onDone, autoStart }) {
     resolve(v.result === 'unclear' ? 'wrong' : v.result, v.heardId ? byId[v.heardId].name : v.text);
   }
 
-  function micFailed(error) {
+  const HELP = {
+    'not-allowed': 'Das Mikrofon ist hier gesperrt. In der Claude-App geht es nicht, dort bitte in Safari öffnen.',
+    'service-not-allowed': 'Schalte auf dem iPhone die Diktierfunktion ein: Einstellungen, Allgemein, Tastatur.',
+    'audio-capture': 'Das Mikrofon wird gerade von einer anderen App benutzt.',
+    network: 'Die Spracherkennung braucht gerade Internet.',
+  };
+  function micFailed(error, tapped) {
     state('idle');
-    const denied = ['not-allowed', 'service-not-allowed', 'audio-capture'].includes(error);
-    if (!denied && error !== 'network') {
-      text('Welche Marke ist das?', 'Tippe auf das Mikrofon und sag es laut.');
-      return controls('mic');
-    }
-    text('Ich kann dich nicht hören', denied
-      ? 'Das Mikrofon ist hier nicht freigegeben.'
-      : 'Die Spracherkennung braucht gerade Internet.');
+    // Automatischer Start abgelehnt, obwohl es schon ging: einfach wieder antippen lassen.
+    if (worked && !tapped) return ask(false);
+    text('Ich kann dich nicht hören', `${HELP[error] ?? 'Die Spracherkennung startet hier nicht.'} (${error})`);
     controls('denied');
   }
 
@@ -159,7 +199,7 @@ export function startGame(root, round, { onExit, onDone, autoStart }) {
 
   const acts = {
     exit() { turn++; quiet(); saveRound(null); onExit(); },
-    mic() { if (view.dataset.state === 'listening') { turn++; quiet(); ask(false); } else hear(); },
+    mic() { if (view.dataset.state === 'listening') { turn++; quiet(); ask(false); } else hear(true); },
     unknown() { resolve('unknown'); },
     reveal() {
       turn++;
@@ -169,8 +209,10 @@ export function startGame(root, round, { onExit, onDone, autoStart }) {
     right() { resolve('right'); },
     wrong() { resolve('wrong'); },
     override() { resolve('right'); },
-    retry() { hear(); },
-    adult() { micProblem = 'aus'; ask(false); },
+    retry() { hear(true); },
+    help() { turn++; text('Mikrofon geht nicht?', 'Sprich über das Mikrofon der Tastatur. Das klappt auch in der Claude-App.'); controls('denied'); },
+    keyboard() { settings.check = 'keyboard'; saveSettings(); ask(false); foot.querySelector('.field').focus(); },
+    adult() { settings.check = 'adult'; saveSettings(); ask(false); },
   };
   view.addEventListener('click', e => {
     const a = e.target.closest('[data-act]')?.dataset.act;
@@ -180,5 +222,5 @@ export function startGame(root, round, { onExit, onDone, autoStart }) {
   document.addEventListener('visibilitychange', hidden);
 
   next(autoStart && settings.auto);
-  return () => { turn++; quiet(); document.removeEventListener('visibilitychange', hidden); };
+  return () => { turn++; quiet(); clearTimeout(typing); vv?.removeEventListener('resize', fit); vv?.removeEventListener('scroll', fit); document.removeEventListener('visibilitychange', hidden); };
 }

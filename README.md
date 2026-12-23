@@ -14,7 +14,8 @@ Das Kind sieht ein Logo und sagt die Marke laut.
 | keine Marke verstanden | einmal nachfragen, danach gilt es als falsch |
 
 Die Runde endet, wenn jedes Logo richtig benannt wurde. „War doch richtig“ korrigiert Hörfehler der Spracherkennung.
-Ohne Mikrofon prüft ein Erwachsener (Einstellungen → Wer prüft?).
+Geht das Browser-Mikrofon nicht (z. B. in der Claude-App), kann das Kind über das Mikrofon der iPhone-Tastatur sprechen,
+oder ein Erwachsener prüft (Einstellungen → Wer prüft?).
 
 ## Starten
 

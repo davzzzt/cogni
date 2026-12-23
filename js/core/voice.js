@@ -32,5 +32,5 @@ export function unlockVoice() {
   if (!synth || !settings.voice) return;
   const u = new SpeechSynthesisUtterance(' ');
   u.volume = 0;
-  try { synth.speak(u); } catch { /* egal */ }
+  try { synth.speak(u); synth.cancel(); } catch { /* egal */ }
 }

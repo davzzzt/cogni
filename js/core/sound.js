@@ -9,6 +9,9 @@ export function unlock() {
   } catch { /* kein Audio */ }
 }
 
+/** Ton-Ausgabe ruhen lassen: auf iOS blockiert sie sonst das Mikrofon. */
+export const rest = () => { ctx?.suspend().catch(() => {}); };
+
 function tone(freq, at, len, { type = 'sine', gain = 0.25, to } = {}) {
   const t = ctx.currentTime + at, o = ctx.createOscillator(), g = ctx.createGain();
   o.type = type;

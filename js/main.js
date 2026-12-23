@@ -57,11 +57,11 @@ const views = {
     const seg = (key, name, opts) => `<fieldset class="row"><legend>${name}</legend><span class="seg">${opts.map(([v, l]) =>
       `<label><input type="radio" name="${key}" data-set="${key}" value="${v}" ${String(settings[key]) === String(v) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</span></fieldset>`;
     return page('Einstellungen', `
-      <div class="list">${seg('check', 'Wer prüft?', [['mic', 'Mikrofon'], ['adult', 'Erwachsene']])}
+      <div class="list">${seg('check', 'Wer prüft?', [['mic', 'Mikrofon'], ['keyboard', 'Tastatur'], ['adult', 'Erwachsene']])}
         ${toggle('auto', 'Automatisch zuhören')}</div>
       <p class="note">${canListen
         ? 'Zum Erkennen der Antwort kann der Browser die Aufnahme an seinen Sprachdienst senden, zum Beispiel an Apple oder Google. Cogni selbst speichert keine Aufnahmen.'
-        : 'Dieser Browser hat keine Spracherkennung. Deshalb prüft hier ein Erwachsener. Auf dem iPhone geht es in Safari.'}</p>
+        : 'Dieser Browser hat keine Spracherkennung. Nutze das Mikrofon der Tastatur oder lass einen Erwachsenen prüfen.'}</p>
       <div class="list">${seg('size', 'Logos pro Runde', [[5, '5'], [8, '8'], [12, '12']])}
         ${toggle('sounds', 'Töne')}${toggle('voice', 'Stimme')}</div>
       <div class="list"><button class="row danger" data-act="reset">Lernstand zurücksetzen</button></div>
