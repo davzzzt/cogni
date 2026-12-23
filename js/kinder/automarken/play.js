@@ -1,0 +1,184 @@
+import { byId } from './brands.js';
+import { judge } from './match.js';
+import { answer, solved } from './round.js';
+import { settings, stats, saveStats, saveRound } from '../../core/store.js';
+import { listen, canListen } from '../../core/listen.js';
+import { play as sound, unlock } from '../../core/sound.js';
+import { say, hush } from '../../core/voice.js';
+import { icon, logo, wait } from '../../core/ui.js';
+
+const PRAISE = ['Richtig!', 'Super!', 'Genau!', 'Toll!', 'Stimmt!'];
+
+/** Spielbildschirm. `onExit()` = abgebrochen, `onDone(round)` = alles gewusst. */
+export function startGame(root, round, { onExit, onDone, autoStart }) {
+  root.innerHTML = `
+    <div class="play" data-state="idle">
+      <header>
+        <button class="glass round" data-act="exit" aria-label="Runde beenden">${icon.close}</button>
+        <div class="bar" role="progressbar" aria-label="Fortschritt" aria-valuemin="0" aria-valuemax="${round.all.length}"><i></i></div>
+        <span class="count"></span>
+      </header>
+      <div class="stage">
+        <div class="card"></div>
+        <div class="say" role="status" aria-live="polite"><h1></h1><p></p></div>
+      </div>
+      <footer></footer>
+    </div>`;
+  const $ = s => root.querySelector(s);
+  const view = $('.play'), card = $('.card'), title = $('h1'), sub = $('.say p'), foot = $('footer');
+  let turn = 0;          // jede neue Karte/Aktion macht ältere Abläufe ungültig
+  let ear = null, unclear = 0, micProblem = '', brand;
+
+  const micMode = () => settings.check === 'mic' && canListen && !micProblem;
+  const state = s => { view.dataset.state = s; };
+  const text = (a, b = '') => { title.textContent = a; sub.textContent = b; };
+  const quiet = () => { ear?.cancel(); ear = null; hush(); };
+
+  function progress() {
+    const n = solved(round);
+    $('.bar i').style.width = `${(n / round.all.length) * 100}%`;
+    $('.bar').setAttribute('aria-valuenow', n);
+    $('.count').textContent = `${n}/${round.all.length}`;
+  }
+
+  const unknownBtn = '<button class="glass wide" data-act="unknown">Weiß ich nicht</button>';
+  function controls(kind) {
+    foot.innerHTML = {
+      mic: `<button class="mic" data-act="mic" aria-label="Antwort sprechen"><span></span>${icon.mic}</button>${unknownBtn}`,
+      adult: `<button class="solid wide" data-act="reveal">Auflösen</button>${unknownBtn}`,
+      verdict: `<div class="pair"><button class="solid no" data-act="wrong">${icon.cross}Falsch</button><button class="solid yes" data-act="right">${icon.check}Richtig</button></div>`,
+      denied: `<button class="solid wide" data-act="retry">Mikrofon nochmal versuchen</button><button class="glass wide" data-act="adult">Ohne Mikrofon spielen</button>`,
+      wrong: '<button class="glass wide" data-act="override">War doch richtig</button>',
+      none: '',
+    }[kind];
+  }
+
+  function next(listenNow) {
+    turn++;
+    unclear = 0;
+    if (!round.queue.length) { saveRound(null); quiet(); return onDone(round); }
+    saveRound(round);
+    brand = byId[round.queue[0]];
+    card.innerHTML = logo(brand, 'Logo einer Automarke');
+    card.classList.remove('in'); void card.offsetWidth; card.classList.add('in');
+    const following = byId[round.queue[1]];
+    if (following) new Image().src = following.file;
+    progress();
+    ask(listenNow);
+  }
+
+  function ask(listenNow) {
+    state('idle');
+    if (micMode()) {
+      text('Welche Marke ist das?', 'Tippe auf das Mikrofon und sag es laut.');
+      controls('mic');
+      if (listenNow) hear();
+    } else {
+      text('Welche Marke ist das?', 'Sag es laut. Ein Erwachsener prüft mit.');
+      controls('adult');
+    }
+  }
+
+  async function hear(retries = 1) {
+    quiet();
+    const t = ++turn;
+    state('listening');
+    text('Welche Marke ist das?', 'Ich höre zu …');
+    ear = listen({
+      isRight: texts => judge(texts, brand.id).result === 'right',
+      onText: heard => { if (t === turn) sub.textContent = `„${heard}“`; },
+    });
+    const { texts = [], error } = await ear.done;
+    if (t !== turn) return;
+    ear = null;
+    if (error) return micFailed(error);
+    const v = judge(texts, brand.id);
+    if (v.result === 'silence') {
+      if (retries > 0) return hear(retries - 1);
+      return ask(false);
+    }
+    if (v.result === 'unclear' && ++unclear < 2) {
+      // Keine Marke erkannt: Kinder werden oft missverstanden, also erst nachfragen.
+      state('idle');
+      text('Sag es nochmal', `Verstanden habe ich „${v.text}“.`);
+      await say('Sag es nochmal.');
+      if (t === turn) hear();
+      return;
+    }
+    resolve(v.result === 'unclear' ? 'wrong' : v.result, v.heardId ? byId[v.heardId].name : v.text);
+  }
+
+  function micFailed(error) {
+    state('idle');
+    const denied = ['not-allowed', 'service-not-allowed', 'audio-capture'].includes(error);
+    if (!denied && error !== 'network') {
+      text('Welche Marke ist das?', 'Tippe auf das Mikrofon und sag es laut.');
+      return controls('mic');
+    }
+    text('Ich kann dich nicht hören', denied
+      ? 'Das Mikrofon ist hier nicht freigegeben.'
+      : 'Die Spracherkennung braucht gerade Internet.');
+    controls('denied');
+  }
+
+  /** Zeigt das Ergebnis, spielt Ton und Ansage und geht dann von selbst weiter. */
+  async function resolve(result, heard) {
+    quiet();
+    const t = ++turn;
+    state(result);
+    let speech;
+    if (result === 'right') {
+      const p = PRAISE[Math.floor(Math.random() * PRAISE.length)];
+      text(brand.name, p);
+      controls('none');
+      speech = `${p} ${brand.say}.`;
+    } else if (result === 'wrong') {
+      text('Leider falsch', heard ? `Gehört: ${heard}. Das Logo kommt später nochmal.` : 'Das Logo kommt später nochmal.');
+      controls(heard ? 'wrong' : 'none');
+      speech = 'Leider falsch.';
+    } else {
+      text(brand.name, 'Merk es dir. Das Logo kommt später nochmal.');
+      controls('none');
+      speech = `Das ist ${brand.say}.`;
+    }
+    await wait(120); // Mikrofon freigeben, sonst schluckt iOS den Ton
+    if (t !== turn) return;
+    sound(result === 'unknown' ? 'reveal' : result);
+    await wait(result === 'right' ? 550 : 650);
+    if (t !== turn) return;
+    await Promise.all([say(speech), wait(result === 'right' ? 900 : 2000)]);
+    if (t !== turn) return;
+    commit(result);
+  }
+
+  function commit(result) {
+    answer(round, stats, result);
+    saveStats();
+    next(settings.auto);
+  }
+
+  const acts = {
+    exit() { turn++; quiet(); saveRound(null); onExit(); },
+    mic() { if (view.dataset.state === 'listening') { turn++; quiet(); ask(false); } else hear(); },
+    unknown() { resolve('unknown'); },
+    reveal() {
+      turn++;
+      text(brand.name, 'Hat das Kind es gewusst?');
+      controls('verdict');
+    },
+    right() { resolve('right'); },
+    wrong() { resolve('wrong'); },
+    override() { resolve('right'); },
+    retry() { hear(); },
+    adult() { micProblem = 'aus'; ask(false); },
+  };
+  view.addEventListener('click', e => {
+    const a = e.target.closest('[data-act]')?.dataset.act;
+    if (a) { unlock(); acts[a](); }
+  });
+  const hidden = () => { if (document.hidden && ear) { turn++; quiet(); ask(false); } };
+  document.addEventListener('visibilitychange', hidden);
+
+  next(autoStart && settings.auto);
+  return () => { turn++; quiet(); document.removeEventListener('visibilitychange', hidden); };
+}
