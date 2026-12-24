@@ -9,14 +9,6 @@ export function unlock() {
   } catch { /* kein Audio */ }
 }
 
-/** Ton-Ausgabe ruhen lassen: auf iOS blockiert sie sonst das Mikrofon. */
-export const rest = () => Promise.race([
-  Promise.resolve(ctx?.suspend()).catch(() => {}),
-  new Promise(r => setTimeout(r, 500)),
-]);
-/** Nur beim allerersten Tipp freischalten; später würde es das Mikrofon stören. */
-export const unlockOnce = () => { if (!ctx) unlock(); };
-
 function tone(freq, at, len, { type = 'sine', gain = 0.25, to } = {}) {
   const t = ctx.currentTime + at, o = ctx.createOscillator(), g = ctx.createGain();
   o.type = type;
@@ -31,7 +23,7 @@ function tone(freq, at, len, { type = 'sine', gain = 0.25, to } = {}) {
 
 const SOUNDS = {
   right() { [784, 988, 1319].forEach((f, i) => { tone(f, i * 0.09, 0.45); tone(f * 2, i * 0.09, 0.25, { gain: 0.06 }); }); },
-  wrong() { tone(262, 0, 0.22, { type: 'triangle', gain: 0.35 }); tone(196, 0.2, 0.42, { type: 'triangle', gain: 0.35, to: 165 }); },
+  next() { tone(440, 0, 0.12, { gain: 0.12, to: 587 }); },
   reveal() { tone(523, 0, 0.3, { gain: 0.15 }); tone(659, 0.12, 0.4, { gain: 0.15 }); },
   done() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i * 0.13, i === 5 ? 0.9 : 0.35)); },
 };
@@ -40,7 +32,7 @@ export async function play(name) {
   if (!settings.sounds) return;
   unlock();
   if (!ctx) return;
-  // Nach einer Mikrofonaufnahme ist der Kontext auf iOS kurz unterbrochen.
+  // Nach einer Unterbrechung (Anruf, Sperrbildschirm) braucht iOS einen Moment.
   if (ctx.state !== 'running') await Promise.race([ctx.resume().catch(() => {}), new Promise(r => setTimeout(r, 300))]);
   try { SOUNDS[name](); } catch { /* egal */ }
 }
